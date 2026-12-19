@@ -77,6 +77,7 @@ function stripDateTime(text: string) {
   if (tm) t = t.slice(0, tm.index) + ' ' + t.slice(tm.index + tm.len);
   return cleanTitle(t.replace(DAYNAMES, ' '));
 }
+const frDate = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split('-').reverse().join('/') : v);
 const clean = (s: string) =>
   s.replace(/\s+/g, ' ').replace(/\s*[-–—]\s*:\s*/g, ' : ').replace(/^[\s\-–—:|,;.•*]+|[\s\-–—:|,;|]+$/g, '').trim();
 /** Retire les liaisons résiduelles (« le », « du »…) laissées par l'extraction d'une date en début de titre. */
@@ -267,9 +268,9 @@ export function extract(doc: RawDoc, subjects: Subject[], defaultStatus: DateSta
     const synthKind = subjects.find((x) => x.id === subject)?.kind === 'synthese' || /synth/.test(norm(theme));
     if (/epreuve|devoir|examen|simulation|blanc/.test(type) && dg) { lastExam = mkDated('exam', 'e', theme || `Épreuve — ${cyc}`, dg, { examKind: synthKind ? 'synthese' : 'juridique' }); }
     else if (/correction/.test(type) && dg) { mkDated('correction', 'c', theme || `Correction — ${cyc}`, dg, { examLink: lastExam?.id }); }
-    else if (/cours|seance|conf/.test(type) && dg) courseItem = mkDated('course', 'k', `Cours du ${dg.date ?? dg.raw} — ${cyc}`, dg);
-    else if (dc) courseItem = mkDated('course', 'k', `Cours du ${dc.date ?? dc.raw} — ${cyc}`, dc);
-    else if (dg && !/epreuve|correction/.test(type) && theme) courseItem = mkDated('course', 'k', `Cours du ${dg.date ?? dg.raw} — ${cyc}`, dg);
+    else if (/cours|seance|conf/.test(type) && dg) courseItem = mkDated('course', 'k', `Cours du ${frDate(dg.date ?? dg.raw)} — ${cyc}`, dg);
+    else if (dc) courseItem = mkDated('course', 'k', `Cours du ${frDate(dc.date ?? dc.raw)} — ${cyc}`, dc);
+    else if (dg && !/epreuve|correction/.test(type) && theme) courseItem = mkDated('course', 'k', `Cours du ${frDate(dg.date ?? dg.raw)} — ${cyc}`, dg);
     const de = dv('dateExam');
     if (de) lastExam = mkDated('exam', 'e', synthKind ? theme || 'Note de synthèse' : `Épreuve — ${cyc}`, de, { examKind: synthKind ? 'synthese' : 'juridique' });
     const dr = dv('dateCorr');
@@ -476,11 +477,12 @@ export function applyWeeks(blocks: WeekBlock[]) {
   pushBackup('Avant import des semaines types');
   act('Semaines types importées', (d) => {
     const today = todayISO();
+    const from = d.settings.startDate > today ? d.settings.startDate : today; // rien avant le début des révisions
     for (const tpl of [...new Set(blocks.map((b) => b.tpl))]) {
       d.templates[tpl] = d.templates[tpl].filter((b) => !(b.from && b.from >= today)).map((b) => (b.to && b.to < today ? b : { ...b, to: addDays(today, -1) }));
       for (const b of blocks.filter((x) => x.tpl === tpl && !x.error)) {
         const id = uid();
-        const t: BlockTemplate = { id, baseId: id, day: b.day, start: b.start, duration: b.duration, type: b.type, subjectId: b.subjectId, fixed: b.fixed, label: b.label, from: today };
+        const t: BlockTemplate = { id, baseId: id, day: b.day, start: b.start, duration: b.duration, type: b.type, subjectId: b.subjectId, fixed: b.fixed, label: b.label, from };
         d.templates[tpl].push(t);
       }
     }

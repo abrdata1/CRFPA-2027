@@ -21,7 +21,8 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
   const [docs, setDocs] = useState<RawDoc[]>([]);
   const inp = useRef<HTMLInputElement>(null);
   const [weeks, setWeeks] = useState<WeekBlock[]>([]);
-  const [weeksDone, setWeeksDone] = useState(false);
+  const [applyW, setApplyW] = useState(true);
+  const [weeksApplied, setWeeksApplied] = useState(0);
 
   const an = useMemo(() => analyze(items, s), [items, s]);
 
@@ -32,7 +33,7 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
   const addDocs = (nd: RawDoc[]) => {
     const ds = [...docs, ...nd];
     setDocs(ds); setNames(ds.map((d) => d.name)); build(ds, mode); setResult(null);
-    setWeeks(ds.flatMap((d) => parseWeeks(d, s))); setWeeksDone(false);
+    setWeeks(ds.flatMap((d) => parseWeeks(d, s)));
   };
   const onFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -68,7 +69,10 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
 
   const validate = () => {
     const r = applyImport(items, names.join(', '));
-    setResult(r); setItems([]); setDocs([]);
+    const okW = weeks.filter((b) => !b.error);
+    if (applyW && okW.length) applyWeeks(okW);
+    setWeeksApplied(applyW ? okW.length : 0);
+    setResult(r); setItems([]); setDocs([]); setWeeks([]);
   };
 
   if (result) {
@@ -77,7 +81,7 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
       <div className="stack">
         <section className="card ok-card">
           <h2>Programme importé et validé</h2>
-          <p><strong>{result.themesAdded}</strong> nouveau(x) thème(s) · <strong>{result.themesKept}</strong> thème(s) déjà connu(s) (identifiants et progression conservés) · {result.courses} cours · {result.exams} épreuve(s).</p>
+          <p><strong>{result.themesAdded}</strong> nouveau(x) thème(s) · <strong>{result.themesKept}</strong> thème(s) déjà connu(s) (identifiants et progression conservés) · {result.courses} cours · {result.exams} épreuve(s).{weeksApplied > 0 && <> Semaines types A/B/constante mises à jour ({weeksApplied} blocs).</>}</p>
           <p>{nProps > 0 ? `${nProps} proposition(s) de séances vous attendent dans le planning (rien n’est appliqué sans votre accord).` : 'Le planning proposera les fiches dès que vos cours seront marqués comme terminés.'}</p>
           <div className="row wrap">
             <button className="btn primary" onClick={() => go('planning')}>Voir le planning et les propositions</button>
@@ -125,8 +129,8 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
           <h3>Semaines types détectées</h3>
           {(['A', 'B', 'C'] as const).map((t) => { const l = weeks.filter((b) => b.tpl === t); return l.length ? <p key={t} className="small"><strong>{t === 'C' ? 'Semaine constante' : 'Semaine ' + t}</strong> : {l.filter((b) => !b.error).length} bloc(s) valides{l.some((b) => b.error) ? `, ${l.filter((b) => b.error).length} à corriger dans le fichier` : ''}</p> : null; })}
           {weeks.filter((b) => b.error).map((b, i) => <p key={i} className="small"><span className="badge bad">ignoré</span> {b.line} — {b.error}</p>)}
-          <p className="muted small">Le remplacement vaut à partir d’aujourd’hui : le passé et les tâches réalisées sont conservés, et une sauvegarde est faite avant.</p>
-          {weeksDone ? <p className="badge ok">Semaines types remplacées.</p> : <button className="btn primary" disabled={!weeks.some((b) => !b.error)} onClick={() => { applyWeeks(weeks); setWeeksDone(true); }}>Remplacer mes semaines types</button>}
+          <label className="check"><input type="checkbox" checked={applyW} onChange={(e) => setApplyW(e.target.checked)} /> Remplacer mes semaines types à la validation (à partir d’aujourd’hui ; le passé et les tâches réalisées sont conservés, sauvegarde automatique avant)</label>
+          {items.length === 0 && <div className="row end"><button className="btn primary" disabled={!applyW || !weeks.some((b) => !b.error)} onClick={() => { const ok = weeks.filter((b) => !b.error); applyWeeks(ok); setWeeksApplied(ok.length); setWeeks([]); setResult({ themesAdded: 0, themesKept: 0, courses: 0, exams: 0 }); }}>Remplacer mes semaines types</button></div>}
         </section>
       )}
 

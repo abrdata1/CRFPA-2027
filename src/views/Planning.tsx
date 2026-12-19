@@ -78,7 +78,7 @@ export default function Planning() {
   const s = useAppState();
   const today = todayISO();
   const [mode, setMode] = useState<Mode>('week');
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(s.settings.startDate > today ? s.settings.startDate : today);
   const [tpl, setTpl] = useState<TplId>('A');
   const [sel, setSel] = useState<{ key: string; date: ISODate } | null>(null);
   const [editor, setEditor] = useState<null | { kind: 'edit' | 'delete' | 'add'; inst?: BlockInstance }>(null);
