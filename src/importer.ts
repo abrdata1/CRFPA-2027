@@ -1,6 +1,7 @@
-import type { Course, DateStatus, Exam, ExamKind, ISODate, State, Subject } from './types';
+import type { BlockTemplate, Course, DateStatus, Exam, ExamKind, ISODate, State, Subject, TplId } from './types';
 import { act, pushBackup } from './store';
-import { isValidISO, uid } from './dates';
+import { DAYS, addDays, isValidISO, todayISO, uid } from './dates';
+import { BUILTIN_TYPES } from './seed';
 import { newCourse, newExam, newTheme } from './actions';
 
 /* =================================================================== modèle */
@@ -22,7 +23,7 @@ export interface ImportItem {
   moveCycle?: boolean;
   source: string;
 }
-export interface RawDoc { name: string; rows: string[][] }
+export interface RawDoc { name: string; rows: string[][]; weeks?: { tpl: TplId; rows: string[][] }[] }
 
 /* =================================================================== utilitaires texte */
 export const norm = (s: string) =>
@@ -118,12 +119,17 @@ export async function readFile(file: File): Promise<RawDoc> {
     const XLSX: any = await import('xlsx');
     const wb = ext === 'csv' ? XLSX.read(await file.text(), { type: 'string', cellDates: false }) : XLSX.read(await file.arrayBuffer(), { type: 'array' });
     const rows: string[][] = [];
+    const weeks: { tpl: TplId; rows: string[][] }[] = [];
     for (const name of wb.SheetNames) {
-      if (wb.SheetNames.length > 1) rows.push([name]);
+      const n = norm(name);
+      if (/^(instructions?|listes?|legende|lisez)/.test(n)) continue;
       const data: any[][] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, dateNF: 'dd/mm/yyyy', defval: '' });
-      for (const r of data) rows.push(r.map((c) => String(c ?? '').trim()));
+      const cells = data.map((r) => r.map((c) => String(c ?? '').trim()));
+      if (n.startsWith('semaine')) { weeks.push({ tpl: /constante/.test(n) ? 'C' : /\bb$/.test(n) ? 'B' : 'A', rows: cells }); continue; }
+      if (wb.SheetNames.length > 1) rows.push([name]);
+      rows.push(...cells);
     }
-    return { name: file.name, rows };
+    return { name: file.name, rows, weeks };
   }
   return textToDoc(file.name, await file.text());
 }
@@ -434,3 +440,47 @@ export const CSV_TEMPLATE =
   'Droit administratif;Cycle 1;Le principe de légalité;28/01/2027;18:00;;;indicatif\n' +
   'Droit administratif;Cycle 1;;;;12/02/2027;19/02/2027;confirmé\n' +
   'Droit des obligations;Cycle 1;La formation du contrat;;;;;\n';
+
+/* =================================================================== semaines types (onglets « Semaine A/B/constante ») */
+export interface WeekBlock { tpl: TplId; day: number; start: string; duration: number; type: string; subjectId?: string; fixed: boolean; label?: string; error?: string; line: string }
+export function parseWeeks(doc: RawDoc, s: State): WeekBlock[] {
+  const types = [...BUILTIN_TYPES, ...s.settings.customTypes];
+  const out: WeekBlock[] = [];
+  for (const w of doc.weeks ?? []) {
+    let col: Record<string, number> | null = null;
+    for (const row of w.rows) {
+      const n = row.map(norm);
+      if (n.includes('jour') && n.some((c) => c.startsWith('debut'))) {
+        col = { day: n.indexOf('jour'), start: n.findIndex((c) => c.startsWith('debut')), dur: n.findIndex((c) => c.startsWith('duree')), type: n.findIndex((c) => c.startsWith('type')), subj: n.findIndex((c) => c.startsWith('matiere')), fixed: n.findIndex((c) => c.startsWith('fixe')), label: n.findIndex((c) => c.startsWith('libelle')) };
+        continue;
+      }
+      if (!col || !row.some(Boolean)) continue;
+      const g = (i: number) => (i >= 0 ? (row[i] ?? '').trim() : '');
+      const line = `${w.tpl}: ${row.filter(Boolean).join(' · ')}`;
+      const day = DAYS.findIndex((d) => norm(d) === norm(g(col!.day)));
+      const tm = /(\d{1,2})\s*[h:]\s*(\d{2})?/.exec(g(col.start));
+      const dur = parseInt(g(col.dur), 10);
+      const ty = types.find((t) => norm(t.label) === norm(g(col!.type)));
+      const sub = g(col.subj) ? s.subjects.find((x) => norm(x.short) === norm(g(col!.subj)) || norm(x.name) === norm(g(col!.subj))) : undefined;
+      const fx = norm(g(col.fixed));
+      const errs = [day < 0 && 'jour inconnu', !tm && 'heure de début illisible', !(dur >= 15) && 'durée invalide', !ty && `type inconnu « ${g(col.type)} »`, g(col.subj) && !sub && `matière inconnue « ${g(col.subj)} »`].filter(Boolean) as string[];
+      out.push({ tpl: w.tpl, day, start: tm ? `${tm[1].padStart(2, '0')}:${tm[2] ?? '00'}` : '', duration: dur, type: ty?.id ?? '', subjectId: sub?.id, fixed: fx ? /^(oui|o|x|1|vrai|yes)$/.test(fx) : !!ty?.fixed, label: g(col.label) || undefined, error: errs.length ? errs.join(', ') : undefined, line });
+    }
+  }
+  return out;
+}
+/** Remplace les semaines types fournies à partir d'aujourd'hui : le passé (blocs déjà écoulés) est conservé. */
+export function applyWeeks(blocks: WeekBlock[]) {
+  pushBackup('Avant import des semaines types');
+  act('Semaines types importées', (d) => {
+    const today = todayISO();
+    for (const tpl of [...new Set(blocks.map((b) => b.tpl))]) {
+      d.templates[tpl] = d.templates[tpl].filter((b) => !(b.from && b.from >= today)).map((b) => (b.to && b.to < today ? b : { ...b, to: addDays(today, -1) }));
+      for (const b of blocks.filter((x) => x.tpl === tpl && !x.error)) {
+        const id = uid();
+        const t: BlockTemplate = { id, baseId: id, day: b.day, start: b.start, duration: b.duration, type: b.type, subjectId: b.subjectId, fixed: b.fixed, label: b.label, from: today };
+        d.templates[tpl].push(t);
+      }
+    }
+  });
+}

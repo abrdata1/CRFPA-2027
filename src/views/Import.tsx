@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useAppState } from '../store';
-import { CSV_TEMPLATE, analyze, applyImport, defaultSelection, detectStatus, extract, findCycle, readFile, textToDoc, type ApplyResult, type ImportItem, type RawDoc } from '../importer';
+import { CSV_TEMPLATE, analyze, applyImport, applyWeeks, parseWeeks, type WeekBlock, defaultSelection, detectStatus, extract, findCycle, readFile, textToDoc, type ApplyResult, type ImportItem, type RawDoc } from '../importer';
 import { loadDemo } from '../actions';
 import { computeProposals } from '../engine';
 import type { DateStatus } from '../types';
@@ -20,6 +20,8 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
   const [result, setResult] = useState<ApplyResult | null>(null);
   const [docs, setDocs] = useState<RawDoc[]>([]);
   const inp = useRef<HTMLInputElement>(null);
+  const [weeks, setWeeks] = useState<WeekBlock[]>([]);
+  const [weeksDone, setWeeksDone] = useState(false);
 
   const an = useMemo(() => analyze(items, s), [items, s]);
 
@@ -30,6 +32,7 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
   const addDocs = (nd: RawDoc[]) => {
     const ds = [...docs, ...nd];
     setDocs(ds); setNames(ds.map((d) => d.name)); build(ds, mode); setResult(null);
+    setWeeks(ds.flatMap((d) => parseWeeks(d, s))); setWeeksDone(false);
   };
   const onFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -43,7 +46,7 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
     if (inp.current) inp.current.value = '';
   };
   const upd = (id: string, p: Partial<ImportItem>) => setItems((l) => l.map((i) => (i.id === id ? { ...i, ...p } : i)));
-  const reset = () => { setItems([]); setDocs([]); setNames([]); setResult(null); };
+  const reset = () => { setItems([]); setDocs([]); setNames([]); setResult(null); setWeeks([]); };
 
   const cycleNames = useMemo(() => [...new Set(s.cycles.map((c) => c.name))], [s.cycles]);
   const rows = items.filter((i) => {
@@ -116,6 +119,16 @@ export default function ImportView({ go }: { go: (v: View) => void }) {
         {busy && <p className="muted">{busy}</p>}
         {error && <p className="error">{error}</p>}
       </section>
+
+      {weeks.length > 0 && (
+        <section className="card">
+          <h3>Semaines types détectées</h3>
+          {(['A', 'B', 'C'] as const).map((t) => { const l = weeks.filter((b) => b.tpl === t); return l.length ? <p key={t} className="small"><strong>{t === 'C' ? 'Semaine constante' : 'Semaine ' + t}</strong> : {l.filter((b) => !b.error).length} bloc(s) valides{l.some((b) => b.error) ? `, ${l.filter((b) => b.error).length} à corriger dans le fichier` : ''}</p> : null; })}
+          {weeks.filter((b) => b.error).map((b, i) => <p key={i} className="small"><span className="badge bad">ignoré</span> {b.line} — {b.error}</p>)}
+          <p className="muted small">Le remplacement vaut à partir d’aujourd’hui : le passé et les tâches réalisées sont conservés, et une sauvegarde est faite avant.</p>
+          {weeksDone ? <p className="badge ok">Semaines types remplacées.</p> : <button className="btn primary" disabled={!weeks.some((b) => !b.error)} onClick={() => { applyWeeks(weeks); setWeeksDone(true); }}>Remplacer mes semaines types</button>}
+        </section>
+      )}
 
       {items.length > 0 && (
         <section className="card">
