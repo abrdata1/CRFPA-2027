@@ -165,7 +165,7 @@ const STATUS_IN_LINE = (l: string): DateStatus | undefined => (/(indicatif|pr[é
 
 const HEADER_ROLE = (cell: string) => {
   const n = norm(cell);
-  if (!n) return null;
+  if (!n || n.length > 40 || /\d/.test(n)) return null; // un en-tête est court et ne contient pas de chiffre (≠ « Chapitre 3 : … »)
   if (n.includes('matiere')) return 'subject';
   if (/^(cycle|module|bloc)\b/.test(n) && !n.includes('date')) return 'cycle';
   if (n.includes('date') || n === 'jour') {
@@ -264,13 +264,14 @@ export function extract(doc: RawDoc, subjects: Subject[], defaultStatus: DateSta
     let courseItem: ImportItem | undefined;
     const dc = dv('dateCourse');
     const dg = dv('date');
-    if (/epreuve|devoir|examen|simulation|blanc/.test(type) && dg) { lastExam = mkDated('exam', 'e', theme || `Épreuve — ${cyc}`, dg, { examKind: /synth/.test(norm(theme + type)) ? 'synthese' : 'juridique' }); }
+    const synthKind = subjects.find((x) => x.id === subject)?.kind === 'synthese' || /synth/.test(norm(theme));
+    if (/epreuve|devoir|examen|simulation|blanc/.test(type) && dg) { lastExam = mkDated('exam', 'e', theme || `Épreuve — ${cyc}`, dg, { examKind: synthKind ? 'synthese' : 'juridique' }); }
     else if (/correction/.test(type) && dg) { mkDated('correction', 'c', theme || `Correction — ${cyc}`, dg, { examLink: lastExam?.id }); }
     else if (/cours|seance|conf/.test(type) && dg) courseItem = mkDated('course', 'k', `Cours du ${dg.date ?? dg.raw} — ${cyc}`, dg);
     else if (dc) courseItem = mkDated('course', 'k', `Cours du ${dc.date ?? dc.raw} — ${cyc}`, dc);
     else if (dg && !/epreuve|correction/.test(type) && theme) courseItem = mkDated('course', 'k', `Cours du ${dg.date ?? dg.raw} — ${cyc}`, dg);
     const de = dv('dateExam');
-    if (de) lastExam = mkDated('exam', 'e', /synth/.test(norm(theme)) ? theme : `Épreuve — ${cyc}`, de, { examKind: /synth/.test(norm(theme)) ? 'synthese' : 'juridique' });
+    if (de) lastExam = mkDated('exam', 'e', synthKind ? theme || 'Note de synthèse' : `Épreuve — ${cyc}`, de, { examKind: synthKind ? 'synthese' : 'juridique' });
     const dr = dv('dateCorr');
     if (dr) mkDated('correction', 'c', `Correction — ${cyc}`, dr, { examLink: lastExam?.id });
     const isThemeRow = theme && !/epreuve|devoir|examen|simulation|blanc|correction/.test(type) && !de && !dr;
@@ -335,8 +336,9 @@ export function analyze(items: ImportItem[], s: State): Analysis {
         continue;
       }
       const tk = tokens(it.title);
+      const nums = (x: string) => (themeKey(x).match(/\b\d+\b/g) ?? []).join(',');
       const near = [...s.themes.filter((t) => t.subjectId === it.subjectId && !t.archived).map((t) => t.title), ...[...seenT.values()].filter((o) => o !== it && o.subjectId === it.subjectId).map((o) => o.title)]
-        .find((t) => jaccard(tk, tokens(t)) >= 0.8);
+        .find((t) => jaccard(tk, tokens(t)) >= 0.8 && nums(t) === nums(it.title));
       if (near) add(it.id, `très proche de « ${near} »`, true);
     } else {
       const key = `${it.kind}|${it.subjectId}|${norm(it.title)}|${it.date ?? ''}`;
@@ -461,7 +463,7 @@ export function parseWeeks(doc: RawDoc, s: State): WeekBlock[] {
       const tm = /(\d{1,2})\s*[h:]\s*(\d{2})?/.exec(g(col.start));
       const dur = parseInt(g(col.dur), 10);
       const ty = types.find((t) => norm(t.label) === norm(g(col!.type)));
-      const sub = g(col.subj) ? s.subjects.find((x) => norm(x.short) === norm(g(col!.subj)) || norm(x.name) === norm(g(col!.subj))) : undefined;
+      const sub = g(col.subj) ? s.subjects.find((x) => norm(x.short) === norm(g(col!.subj)) || norm(x.name) === norm(g(col!.subj))) ?? s.subjects.find((x) => x.id === subjectMatch(g(col!.subj), s.subjects)?.id) : undefined;
       const fx = norm(g(col.fixed));
       const errs = [day < 0 && 'jour inconnu', !tm && 'heure de début illisible', !(dur >= 15) && 'durée invalide', !ty && `type inconnu « ${g(col.type)} »`, g(col.subj) && !sub && `matière inconnue « ${g(col.subj)} »`].filter(Boolean) as string[];
       out.push({ tpl: w.tpl, day, start: tm ? `${tm[1].padStart(2, '0')}:${tm[2] ?? '00'}` : '', duration: dur, type: ty?.id ?? '', subjectId: sub?.id, fixed: fx ? /^(oui|o|x|1|vrai|yes)$/.test(fx) : !!ty?.fixed, label: g(col.label) || undefined, error: errs.length ? errs.join(', ') : undefined, line });
